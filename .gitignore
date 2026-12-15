@@ -1,0 +1,32 @@
+# ---- Keil MDK build intermediates ----
+*.o
+*.d
+*.crf
+*.lst
+*.map
+*.lnp
+*.dep
+*.htm
+*.build_log.htm
+*.axf.tmp
+*.uvguix.*
+*.bak
+*.log
+
+# ---- prebuilt binaries ARE tracked (for direct flashing) ----
+!firmware/GrainLossMonitor_filt20/MDK-ARM/GrainLossMonitor/GrainLossMonitor.hex
+!firmware/GrainLossMonitor_filt20/MDK-ARM/GrainLossMonitor/GrainLossMonitor.axf
+
+# ---- VS Code / Keil assistant ----
+.vscode/
+.filescope/
+
+# ---- Python ----
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.venv/
+
+# ---- OS ----
+Thumbs.db
+.DS_Store
