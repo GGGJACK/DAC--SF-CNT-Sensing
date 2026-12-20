@@ -13,7 +13,7 @@ void save_xMacInfo_to_flash(void)
 void read_xMacInfo_from_flash(void)
 {
 	STMFLASH_Read(FLASH_ADDR,(uint32_t*)&xMacInfo,sizeof(xMacInfo_t));
-	    if (xMacInfo.mode_index > 0x0C || 
+	    if (xMacInfo.mode_index > 0x0D || 
         xMacInfo.select_m1ch > 9 || 
         xMacInfo.select_m2ch > 9 ||
         xMacInfo.vref < 3200 || xMacInfo.vref > 3400)
@@ -54,7 +54,7 @@ void protocol_analysis(uint8_t * data, uint8_t len)
     {
         int mode = atoi((char*)data + 8);
 
-        if (mode >= 0 && mode <= 0x0C)
+        if (mode >= 0 && mode <= 0x0D)
         {
             xMacInfo.mode_index = mode;
             save_xMacInfo_to_flash();

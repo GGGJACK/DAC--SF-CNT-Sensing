@@ -603,6 +603,11 @@
               <FilePath>..\Core\Src\filt20_stream.c</FilePath>
             </File>
             <File>
+              <FileName>lp12_fir.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Core\Src\lp12_fir.c</FilePath>
+            </File>
+            <File>
               <FileName>systemclock.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Core\Src\systemclock.c</FilePath>

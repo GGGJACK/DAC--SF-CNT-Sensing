@@ -1,8 +1,10 @@
-# DAC-SF/CNT — SF/CNT 压电薄膜骨传感数据采集固件（20 Hz 零相位滤波版）
+# DAC-SF/CNT — SF/CNT 压电薄膜骨传感数据采集固件（20 Hz 零相位滤波 / mode 13 压平版）
 
-面向 **SF/CNT（丝素蛋白 / 碳纳米管）压电薄膜传感器** 的骨传感信号采集系统。本仓库收录其中的数据采集固件子项目：在 **STM32F407VET6 + AD7606（8 通道 16-bit ±5 V）** 原厂 40 kHz 采集固件基础上，增加 **20 Hz 四阶巴特沃斯滤波**（零相位 `filtfilt` 模式 11 / 因果单程模式 12）、2 kHz 抽取与 USB CDC 输出，并附带 PC 端验收脚本、测试记录与实测数据。
+面向 **SF/CNT（丝素蛋白 / 碳纳米管）压电薄膜传感器** 的骨传感信号采集系统。本仓库收录其中的数据采集固件子项目：在 **STM32F407VET6 + AD7606（8 通道 16-bit ±5 V）** 原厂 40 kHz 采集固件基础上，增加 **20 Hz 四阶巴特沃斯滤波**（零相位 `filtfilt` 模式 11 / 因果单程模式 12）、**mode 13「压平」**（20 Hz 零相位 + 1.2 Hz 零相位线性相位 FIR，用于把静息压成平线看惯性力）、2 kHz 抽取与 USB CDC 输出，并附带 PC 端验收脚本、测试记录与实测数据。
 
-> 最近更新：**2026-12-15** — mode 11 段缝尖刺修正（v2，上下文重叠 filtfilt），首次完成 mode 12 硬件验证，新增验收脚本与第二轮实测；新增 `hardware/` 硬件资料与原厂固件基线。
+> 最近更新：**2026-12-20** — 新增 **mode 13「压平」模式（固件 v3）**：`AT+MODE=13` 输出 `<v>:raw,flat`（20 Hz 零相位 → 1.2 Hz 零相位 FIR，延迟 1.605 s，静息 std 0.030 V / 惯性力 0.064 V）。离线仿真通过、已编译 hex（sha256 `71145b71…`），**尚未上板烧录验证**。详见 `docs/mode13_压平模式_设计与验证_20261220.md`。
+>
+> 前次更新：**2026-12-15** — mode 11 段缝尖刺修正（v2，上下文重叠 filtfilt），首次完成 mode 12 硬件验证，新增验收脚本与第二轮实测；新增 `hardware/` 硬件资料与原厂固件基线。
 
 ---
 
@@ -34,10 +36,12 @@ STM32F407VET6   HSE 25 MHz → SYSCLK 168 MHz
         │  ad7606_mv[0..7]  @ 40 kHz
         ├─→ 原始模式 mode 1..10（8 通道原样输出，兼容旧用法）
         │
-        └─→ FILT20 滤波链（本次新增）
+        └─→ FILT20 滤波链
               20 点滑动平均抽取 → 2 kHz
-              ├─ mode 11  2000 点成段 → sosfiltfilt（零相位）→ 延迟 1.128 s
-              └─ mode 12  逐点因果 IIR（DF2T）→ 延迟 ≈ 21 ms
+              ├─ mode 11  2000 点成段 → 20 Hz sosfiltfilt（零相位，ctx 256）→ 延迟 1.128 s → <v>:raw,filt
+              ├─ mode 12  逐点因果 IIR（DF2T，20 Hz）→ 延迟 ≈ 21 ms              → <v>:filt
+              └─ mode 13  20 Hz 零相位 → 200 Hz 抽取域 241 抽头对称 FIR（1.2 Hz，±600 ms，零相位）
+                          → 线性插值回 2 kHz，ctx 1210 → 延迟 1.605 s              → <v>:raw,flat
         ▼
 USB1 (PA11/PA12) 虚拟串口  CDC · FireWater ASCII  →  VOFA+ / LabVIEW / 任意串口助手
 ```
@@ -64,6 +68,7 @@ USB1 (PA11/PA12) 虚拟串口  CDC · FireWater ASCII  →  VOFA+ / LabVIEW / �
 | 9 | `AT+M1CH=n` | `<ch>:%.3f` | 单通道直通（会覆盖 mode） |
 | **11** | `AT+MODE=11` | `<v>:raw,filt`（5 位小数，两列） | **20 Hz 零相位滤波**：每 1 s 一段（2000 点），延迟 1.128 s；I0=2 kHz 抽取后原始、I1=零相位 20 Hz 滤波 |
 | **12** | `AT+MODE=12` | `<v>:filt`（单列） | **20 Hz 因果单程滤波**：逐点输出，群延迟 ≈ 21 ms（单列以省 USB 带宽，保证 2 kHz 不丢点） |
+| **13** | `AT+MODE=13` | `<v>:raw,flat`（两列） | **压平模式（v3 新增）**：20 Hz 零相位 + 1.2 Hz 零相位线性相位 FIR（200 Hz 抽取域 241 抽头，±600 ms），每 1 s 一段，延迟 **1.605 s**；I0=原始、I1=压平曲线（静息 std 0.030 V，惯性力 0.064 V）；切换后前 2 s 为启动瞬态，请丢弃 |
 | 其它 | `AT` / `AT+BAUD=n` / `AT+RATE=n` / `AT+VREF=n` | 回 `OK` / `ERROR` | 探活与配置 |
 
 ### 2.1 数据链参数（实测核对）
@@ -77,7 +82,7 @@ USB1 (PA11/PA12) 虚拟串口  CDC · FireWater ASCII  →  VOFA+ / LabVIEW / �
 | 滤波设计 | butter(4, 20 Hz, fs=2000) SOS ×2 级 | 每级直流增益 1 |
 | 单位 | **V**（变量名 `ad7606_mv` 是历史遗留，实际 = code×5/32768） | `ad7606.c` |
 
-### 2.2 两种 20 Hz 滤波模式
+### 2.2 三种滤波模式（11 / 12 / 13）
 
 **mode 11 零相位（反因果，延迟 1.128 s）** — `filt20_stream.c` v2（2026-12-15）
 
@@ -108,6 +113,30 @@ USB1 (PA11/PA12) 虚拟串口  CDC · FireWater ASCII  →  VOFA+ / LabVIEW / �
 | 50 Hz 工频 | **−63.8 dB**（另一轮 −64 dB） | 4 阶 × 前后向 ≈ 8 阶 |
 | 100 Hz | −71 dB | |
 
+### 2.4 mode 13 压平模式（v3，2026-12-20）
+
+**用途**：静息时 5.3 Hz 背景振荡落在 20 Hz 通带内，mode 11 压不掉（静息 std 0.32 V）；mode 13 再做一级 **1.2 Hz 零相位低通**，把静息压成 ─ 线、惯性力摆动保留 2.17×（std 0.064 V vs 0.030 V），方便直观看「静息 vs 惯性力」（1 s 窗 RMS AUC 0.873、2 s 窗 0.941）。详见 `docs/mode13_压平模式_设计与验证_20261220.md`。
+
+**处理链**（`filt20_stream.c` 的 `0x0D` 分支 + `lp12_fir.c`）：
+
+```
+raw 2 kHz → 分块 span 4420 点 = [上一段尾 1210 | 本段 2000 | 下一段头 1210]
+          → LP20 零相位（butter4 20 Hz sosfiltfilt，作用于整个 span）
+          → 10 倍抽取到 200 Hz（442 点）
+          → 241 抽头对称线性相位 FIR（firwin(241, 1.2, kaiser 8, fs=200)，±600 ms，
+            真零相位，系数 int16 Q20，只存中心+右半 121 个 = 242 B）
+          → 201 个抽取域输出（t = 0,10,…,2000 ms）→ 线性插值回 2 kHz → 2000 点
+输出 <v>:raw,flat（5 位小数，延迟 1.605 s）
+```
+
+- **为什么第二级不是 4 阶 IIR filtfilt**：1.2 Hz 极点时间常数 τ≈143 ms，分块零相位 IIR 的段缝瞬态需要 ≥1 s 上下文才能衰减到 mV 级（256 点上下文段缝 0.10 V，整链 0.74 V；1536 点仍 13–19 mV 且延迟 1.96 s）；对称线性相位 FIR 本身的记忆有限（±600 ms），ctx 1210 点即与连续处理逐点一致（离线 7–8 µV，**无段缝**）。
+- **为什么抽取到 200 Hz**：MDK-Lite 链接上限 32 768 B（Code+RO）。直接做 2 kHz / 2401 抽头 float 表（4.8 KB）镜像 35 340 B 链接失败；抽取域 241 抽头 int16（242 B）后镜像 **30 584 B** 通过，CPU 从 4.8M 降到约 24k MAC/s。
+- 幅频（dB）：0.5 Hz −0.84，0.8 Hz −2.18，1.2 Hz −5.10，2 Hz −16.0，3 Hz −48.1，5.3 Hz −84.8。
+- 资源：Code 29 352 / RO 1 232 / RW 300 / ZI 91 332（RAM 91.6 KB < 128 KB）；`LP20` 核心未改，mode 11/12 代码路径未改（共享缓冲按最大 span 4420 开大）。
+- 离线验证（`tools/mode13_offline_check.py`）：静息 std 0.0295 V / max 0.100 V；惯性力 0.0638 V / max 0.195 V；1 s 窗 RMS 0.010–0.064 vs 0.020–0.118 V。
+- ⚠️ 切换模式后第一块（前 ~0.4 s）是启动瞬态（最大 0.12–0.39 V），**采数据请丢弃前 2 s**。
+- ⚠️ **v3 尚未上板烧录/验证**（2026-12-20 构建时无 USB 设备）；上板后用 `tools/verify_after_flash.py`（已加第 [4] 步 mode 13 检查）验收。
+
 ---
 
 ## 3. 目录结构
@@ -119,32 +148,43 @@ USB1 (PA11/PA12) 虚拟串口  CDC · FireWater ASCII  →  VOFA+ / LabVIEW / �
 ├── firmware/
 │   └── GrainLossMonitor_filt20/          # Keil MDK 工程（可直接打开/编译/烧录）
 │       ├── Core/                          #   Inc + Src：应用源码（含本次新增/修改）
-│       │   ├── Src/filt20_stream.c        #     ★ 抽取 + 双缓冲 + 模式 11/12 + USB 输出
-│       │   ├── Src/lp20_filtfilt.c        #     ★ 滤波核心（用户提供的原始算法，未改一字）
+│       │   ├── Src/filt20_stream.c        #     ★ 抽取 + 双缓冲 + 模式 11/12/13 + USB 输出（共享缓冲按 span 4420 开）
+│       │   ├── Src/lp20_filtfilt.c        #     ★ 20 Hz 滤波核心（用户提供的原始算法，未改一字）
+│       │   ├── Src/lp12_fir.c             #     ★ 新增（v3）：1.2 Hz 零相位 FIR（200 Hz 抽取域 241 抽头，int16 Q20）
+│       │   ├── Inc/lp12_fir.h
 │       │   ├── Src/ad7606.c               #     ADC 采集回调（末尾加 FILT20_Push）
-│       │   ├── Src/main.c                 #     主循环（新增 case 0x0B / 0x0C）
-│       │   └── Src/save_info.c            #     AT 命令解析（mode 上限放到 0x0C）
+│       │   ├── Src/main.c                 #     主循环（新增 case 0x0B / 0x0C / 0x0D）
+│       │   └── Src/save_info.c            #     AT 命令解析（mode 上限放到 0x0D）
 │       ├── Drivers/  Middlewares/  USB_DEVICE/   # STM32F4 HAL / CMSIS / USB Device（CubeMX 原样）
 │       ├── MDK-ARM/
 │       │   ├── GrainLossMonitor.uvprojx   #   Keil 工程（AC6.24, -Os）
 │       │   └── GrainLossMonitor/
-│       │       ├── GrainLossMonitor.hex   #   ★ 预编译固件 v2 (2026-12-15)，可直接烧录
+│       │       ├── GrainLossMonitor.hex   #   ★ 预编译固件 v3 (2026-12-20，含 mode 13)，86 586 B，sha256 71145b71…
 │       │       └── GrainLossMonitor.axf
 │       ├── LabVIEW/                       # 原厂配套 LabVIEW VI（显示用）
 │       ├── Tools/usb_cdc_test.py          # 原厂二进制协议测试脚本（历史，已过期）
 │       └── GrainLossMonitor.ioc           # CubeMX 工程
 ├── tools/                                 # PC 端验收 / 对比脚本（Python 3 + numpy + scipy + pyserial）
-│   ├── verify_after_flash.py              #   ★ 烧录后一键验收（mode 11 无段缝 + mode 12 可用）
+│   ├── verify_after_flash.py              #   ★ 烧录后一键验收（mode 11 无段缝 + mode 12 + mode 13 压平）
+│   ├── mode13_offline_check.py            #   ★ mode 13 离线自检（重算 FIR 表 / 分块 vs 连续 / 静息-惯性力统计）
 │   ├── verify_filt20.py                   #   抓数 + 分频段 RMS 表
 │   └── compare_filt20.py                  #   抓数与 SciPy 逐段比对
 ├── docs/
-│   ├── 交接文档_20Hz滤波固件.md            # 完整交付/设计/验证记录（含 §11 v2 与上板结果）
+│   ├── 交接文档_20Hz滤波固件.md            # 完整交付/设计/验证记录（§11 v2、§12 v3 mode 13）
+│   ├── mode13_压平模式_设计与验证_20261220.md  # ★ v3 mode 13：IIR→FIR 取舍、资源、离线验证、上板步骤
 │   ├── 诊断_20261215_滤波看不到数据.md      # 段缝尖刺排查全过程（v1→v2）
 │   ├── 分析_20261215_1428_第二轮数据.md    # 新固件上板后第二轮 protocol 数据分析
+│   ├── 压平与判别_20261220.md              # 离线压平（带阻+1.5 → 仅 1.2 Hz 低通）与静息/惯性力判别
+│   ├── 增益20x与mode13_离线试验_20261220.md # ×20 放大无增益的证明 / 窗口长度 / mode 13 提议
 │   └── figs/
 │       ├── figure_20261215_diagnosis.png  # v1 段缝尖刺 / 放大 / v2 模拟对比
 │       ├── new_capture_annotated.png      # 第二轮数据：raw + 滤波 + 动作标注
-│       └── new_capture_zoom4.png          # 第二轮数据 4 段放大
+│       ├── new_capture_zoom4.png          # 第二轮数据 4 段放大
+│       ├── fig3_processing_chain.png      # 压平三步处理链（I1 → 带阻 → 1.5 Hz 低通）
+│       ├── fig4_discrimination.png        # 1 s 窗 RMS 判别 / 50 Hz 幅度包络
+│       ├── fig5_mode13_gain20.png         # ×20 放大后仍非直线 / AUC 与增益无关
+│       ├── fig6_lp12_chain.png            # 20 Hz → 1.2 Hz 低通：静息平线 vs 惯性力摆动
+│       └── fig7_mode13_flat.png           # ★ v3 mode 13 离线仿真输出（静息 / 惯性力 / 1 s 窗 RMS）
 ├── hardware/                              # 硬件资料（详见 hardware/README.md）
 │   ├── PVA103放大模块说明书(4).pdf          # 前置放大模块说明书
 │   ├── SCH_CMSIS-DAP+485+8路16位ADC+STM32F407VET6_2026-10-16.pdf   # 采集板原理图
@@ -178,6 +218,12 @@ USB1 (PA11/PA12) 虚拟串口  CDC · FireWater ASCII  →  VOFA+ / LabVIEW / �
 
 ![第二轮实测](docs/figs/new_capture_annotated.png)
 
+### 4.1 v3（2026-12-20，mode 13）状态
+
+- **已编译**：Keil AC6.24，0 error / 0 warning；Code 29 352 + RO 1 232 = 镜像 **30 584 B**（MDK-Lite 上限 32 768，余 2 184 B）；RAM RW+ZI **91.6 KB**（< 128 KB）；hex 86 586 B，sha256 `71145b71ccc81b9e…`。
+- **离线验证通过**（`tools/mode13_offline_check.py`，float32 固件仿真 vs float64 连续参考）：分块无段缝（内部块 max 7–8 µV）；静息 std 0.0295 V / max 0.100 V；惯性力 std 0.0638 V / max 0.195 V（2.17×）；1 s 窗 RMS AUC 0.873，2 s 窗 0.941；首块启动瞬态 ~0.4 s（丢弃前 2 s）。
+- **尚未上板**：构建时（2026-12-20 17:40）本机无 USB 设备（`0483:5740` / `1A86:7021` 均不在线，无 COM 口）。烧录后运行更新后的 `tools/verify_after_flash.py`，其第 [4] 步会验证 mode 13。
+
 ---
 
 ## 5. 快速开始
@@ -192,7 +238,7 @@ USB1 (PA11/PA12) 虚拟串口  CDC · FireWater ASCII  →  VOFA+ / LabVIEW / �
    日志出现 `Erase Done. Programming Done. Verify OK.` 即成功。
 3. 把线换回 **USB1** 口，设备枚举为 `0483:5740` 虚拟串口（例：COM3）。
 
-> 工具链：Keil MDK 5.43a + Arm Compiler 6.24 + `Keil::STM32F4xx_DFP 3.1.1`；优化 `-Os`（O3 下 35 KB 会撞 MDK-Lite 的 32 KB 链接上限，当前 Code+RO = 29 660 B）。
+> 工具链：Keil MDK 5.43a + Arm Compiler 6.24 + `Keil::STM32F4xx_DFP 3.1.1`；优化 `-Os`；MDK-Lite 链接上限 **32 768 B**（Code+RO）。当前 v3 镜像 **30 584 B**（v2 为 29 660 B）；直接放 2 kHz 2401 抽头 float FIR 表会到 35 340 B 而链接失败，故 mode 13 的第二级用 200 Hz 抽取域 241 抽头 int16（详见 `docs/mode13_压平模式_设计与验证_20261220.md`）。
 
 ### 5.2 采集（VOFA+）
 
@@ -202,8 +248,9 @@ USB1 (PA11/PA12) 虚拟串口  CDC · FireWater ASCII  →  VOFA+ / LabVIEW / �
 | 端口 / 波特率 | STM32 虚拟串口（如 COM3）/ 任意（CDC 忽略，填 460800） |
 | **Δt** | **0.5 ms**（2 kHz；填 1 ms 会让频率读数减半） |
 | 缓冲区上限 | **必须改 100000**（50 s）；默认 50000 只有 25 s，长 protocol 会被环形缓冲覆盖前半段（见顶部 ⚠️） |
-| Y 轴 | 手动 **−0.2 ~ 0.2 V**（或点 Auto）；避免被其它量程压成直线 |
-| 通道 | 发 `AT+MODE=11` 后得到 I0=原始、I1=滤波；建议先隐藏 I0 只看 I1 |
+| Y 轴 | 手动 **−0.2 ~ 0.2 V**（或点 Auto）；避免被其它量程压成直线。mode 13 的 flat 范围：静息 ±0.1 V、惯性力 ±0.2 V，同一量程即可 |
+| 通道 | 发 `AT+MODE=11` 后得到 I0=原始、I1=滤波；发 `AT+MODE=13` 后得到 I0=原始、I1=**压平**（同样隐藏 I0 只看 I1）；建议先隐藏 I0 只看 I1 |
+| mode 13 注意 | 切换后延迟 1.605 s 出第一块；第一块前 ~0.4 s 是启动瞬态，**采数据请丢弃前 2 s**；要回到 20 Hz 滤波发 `AT+MODE=11` |
 
 串口助手/脚本里的最常用命令：
 
@@ -211,14 +258,16 @@ USB1 (PA11/PA12) 虚拟串口  CDC · FireWater ASCII  →  VOFA+ / LabVIEW / �
 AT                 → OK
 AT+MODE=11         → OK      # 20 Hz 零相位，两列 raw,filt，延迟 1.128 s
 AT+MODE=12         → OK      # 20 Hz 因果，单列 filt，延迟 ~21 ms
+AT+MODE=13         → OK      # 压平（v3）：20 Hz 零相位 + 1.2 Hz 零相位 FIR，两列 raw,flat，延迟 1.605 s
 AT+MODE=1          → OK      # 回到原厂 8 通道原始输出
 ```
 
 ### 5.3 验收 / 复现分析
 
 ```bash
-pip install pyserial numpy scipy
-python tools/verify_after_flash.py --port COM3      # 烧录后验收（约 17 s）
+pip install pyserial numpy scipy pandas matplotlib
+python tools/verify_after_flash.py --port COM3      # 烧录后验收（mode 11/12/13，约 33 s；v3 才能过第 [4] 步）
+python tools/mode13_offline_check.py                # 离线自检 mode 13（无需硬件；默认读 ~/Downloads/{静息,惯性力}.csv）
 python tools/verify_filt20.py --secs 6              # 抓数 + 分频段 RMS
 python tools/compare_filt20.py                      # 与 SciPy 逐点比对
 ```
@@ -228,6 +277,8 @@ python tools/compare_filt20.py                      # 与 SciPy 逐点比对
 ## 6. 已知事项 / 踩坑记录
 
 - **mode 11 的 1 s 分段延迟不能归零**，要低延迟只能用 mode 12。v1 的段缝尖刺在 50 Hz 大时出现 0.1–0.43 V 尖刺，v2 已修（见 `docs/诊断_20261215_滤波看不到数据.md`）。
+- **mode 13（v3）**：第二级是 1.2 Hz 零相位**线性相位 FIR**（不是 4 阶 Butterworth IIR 的逐位复刻；1.2 Hz IIR 的 τ≈143 ms，256 点上下文段缝 0.1 V 级，见 §2.4）；延迟 1.605 s；**切模式后前 2 s 不要用**（首块前 ~0.4 s 启动瞬态）；**v3 hex 尚未上板验证**（只有离线 float32 仿真：无段缝、统计与理想 IIR 链一致）。
+- **MDK-Lite 32 KB 链接上限**：镜像 = Code + RO-data。加 float 系数表前先估算；本次 2401 抽头 float 表（4.8 KB）直接把镜像顶到 35 340 B，改抽取域 int16（242 B）才过。后续加功能注意余量只有 ~2 KB。
 - **VOFA+ 配置只在正常关闭时写盘**；改完设置请正常退出一次。
 - `AT+MODE=12` 在 2026-12-11 交付的版本里**没有烧进过芯片**（板子里是 17:24 的中间版，上限 0x0B，会回 `ERROR`）；2026-12-15 的 v2 hex 已包含并验证。
 - `drop` 计数是自进入模式以来的累计值，串口没人读时疯狂增长属正常；`period` 应稳定 1000 ms。
@@ -238,11 +289,15 @@ python tools/compare_filt20.py                      # 与 SciPy 逐点比对
 
 ## 7. 文档与参考
 
-- `docs/交接文档_20Hz滤波固件.md` — 硬件/时序/改动清单/两种模式/验证/编译烧录/排错/2026-12-15 v2 更新
+- `docs/交接文档_20Hz滤波固件.md` — 硬件/时序/改动清单/三种模式/验证/编译烧录/排错/2026-12-15 v2 + 2026-12-20 v3（§12）
+- `docs/mode13_压平模式_设计与验证_20261220.md` — **v3 mode 13**：设计链、IIR→FIR 的定量取舍、Flash 约束、资源、离线验证、上板步骤
 - `docs/诊断_20261215_滤波看不到数据.md` — 段缝尖刺根因定位与修正（含 CSV 与在线抓包证据）
 - `docs/分析_20261215_1428_第二轮数据.md` — 第二轮数据逐段分析
+- `docs/压平与判别_20261220.md` — 为什么压平用 1.2 Hz 低通；静息 vs 惯性力判别（1 s / 2 s 窗 AUC）
+- `docs/增益20x与mode13_离线试验_20261220.md` — ×20 放大不改变 SNR 的离线证明、窗口长度影响
 - `hardware/README.md` — PVA103 说明书、采集板原理图、上位机教程、原厂固件基线说明
 - 滤波核心 `lp20_filtfilt.c` 为原始提供版本，**未改动**；系数表与 SciPy `butter(4, 20, fs=2000, output='sos')` 一致
+- mode 13 的 1.2 Hz FIR：`firwin(241, 1.2, window=('kaiser', 8.0), fs=200)`（200 Hz 抽取域），系数 int16 Q20 存在 `lp12_fir.c`，与 `tools/mode13_offline_check.py` 的设计值逐项比对一致
 
 ## 8. 说明
 

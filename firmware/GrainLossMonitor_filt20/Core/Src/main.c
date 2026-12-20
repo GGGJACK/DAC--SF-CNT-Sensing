@@ -88,6 +88,11 @@ int main(void)
                      * 输出格式 <v>:滤波值 —— 单列，保证 2 kHz 不丢点。 */
                     (void)FILT20_ProcessPending();
                     break;
+                case 0x0D:
+                    /* 压平模式：20 Hz 零相位 + 1.2 Hz 零相位 FIR（2401 抽头）。
+                     * 输出格式 <v>:raw,flat —— 两列，延迟约 1.6 s。 */
+                    (void)FILT20_ProcessPending();
+                    break;
                 case 0xFF:
                     break;
 
